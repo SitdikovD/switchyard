@@ -463,3 +463,63 @@ func TestDrill(t *testing.T) {
 	raw, _ := os.ReadFile(filepath.Join(again.dir, "config.json"))
 	again.want("after a restart the config names the real server", strings.Contains(string(raw), "203.0.113.10") && !strings.Contains(string(raw), "192.0.2.1"), true)
 }
+
+// A config for AmneziaWG 3.1 keeps its extra parameters through every mode the service puts sing-box into.
+func TestAmneziaWG3Config(t *testing.T) {
+	e := newEnv(t, nil)
+	text, err := os.ReadFile("../../testdata/sample31.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := e.c.ImportConfig("awg31.conf", string(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sum.Warnings) != 0 {
+		t.Errorf("warnings: %v", sum.Warnings)
+	}
+	st := e.c.State()
+	e.want("awg flag", st.AWG, true)
+	e.want("generation", st.AWGGen, 3)
+
+	kept := func(when string) {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(e.dir, "config.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, piece := range []string{`"header_protection_key"`, `"content_padding_addition": "10-100"`, `"random_trailers": true`, `"disable_cookies": true`, `"max_handshake_attempts": "15-20"`, `"persistent_keepalive_interval": "25-35"`} {
+			if !strings.Contains(string(data), piece) {
+				t.Errorf("%s: config.json lost %s", when, piece)
+			}
+		}
+	}
+	kept("after import")
+	if err := e.c.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	e.want("phase", e.c.State().Phase, core.PhaseOn)
+	kept("connected")
+	rest := core.RestDirect
+	if err := e.c.SetRouting(nil, &rest); err != nil {
+		t.Fatal(err)
+	}
+	kept("reverse order")
+	if err := e.c.SetDrill(true); err != nil {
+		t.Fatal(err)
+	}
+	kept("drill")
+	if err := e.c.SetDrill(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.c.Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	kept("disconnected")
+
+	// the plain sample is still told apart
+	if _, err := e.c.ImportConfig("old.conf", sampleConf(t)); err != nil {
+		t.Fatal(err)
+	}
+	e.want("generation of the older sample", e.c.State().AWGGen, 2)
+}

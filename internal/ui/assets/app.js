@@ -341,10 +341,18 @@
 
   // ================================================================ сервер
   let renaming = false;
+  // Что за туннель: по тому, какие параметры были в конфиге.
+  function protocolLabel(s) {
+    if (!s.awg) return "WireGuard без маскировки";
+    if (s.awgGen === 3) return "AmneziaWG 3, с защитой заголовков";
+    if (s.awgGen === 2) return "AmneziaWG 2, с маскировкой";
+    return "AmneziaWG, с маскировкой";
+  }
+
   function renderServer() {
     const s = state;
     const box = $("serverInfo");
-    const key = JSON.stringify([s.hasConfig, s.server, s.serverHost, s.confName, s.awg, s.desired, renaming]);
+    const key = JSON.stringify([s.hasConfig, s.server, s.serverHost, s.confName, s.awg, s.awgGen, s.desired, renaming]);
     if (box.dataset.key === key) return;
     box.dataset.key = key;
     box.replaceChildren();
@@ -395,7 +403,7 @@
     }
     const host = s.serverHost && s.server.indexOf(s.serverHost) !== 0 ? s.serverHost + " (" + s.server + ")" : s.server;
     box.append(el("p", "meta", host));
-    box.append(el("p", "meta", s.awg ? "AmneziaWG, с маскировкой" : "WireGuard без маскировки"));
+    box.append(el("p", "meta", protocolLabel(s)));
     if (!s.desired) {
       const b = el("button", "linkbtn danger", "Удалить конфиг");
       b.type = "button";

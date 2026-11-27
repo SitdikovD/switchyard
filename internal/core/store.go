@@ -21,6 +21,7 @@ type Settings struct {
 	ServerPort int       `json:"serverPort"`
 	Addresses  []string  `json:"addresses"`
 	AWGParams  int       `json:"awgParams"`
+	AWGGen     int       `json:"awgGen"` // which AmneziaWG the config is for: 0 unknown or plain, 1, 2 or 3
 	ConfName   string    `json:"confName"`
 	ImportedAt time.Time `json:"importedAt"`
 	Template   int       `json:"template"` // version of the routing part the config was built with

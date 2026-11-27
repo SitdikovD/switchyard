@@ -252,3 +252,163 @@ func TestModes(t *testing.T) {
 		t.Error("Rebuild is not stable")
 	}
 }
+
+func sample31(t *testing.T) string {
+	data, err := os.ReadFile("../../testdata/sample31.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// checkWithSingBox runs the real engine over a generated config, when one is at hand.
+func checkWithSingBox(t *testing.T, data []byte) {
+	t.Helper()
+	box := os.Getenv("SINGBOX")
+	if box == "" {
+		t.Skip("SINGBOX not set")
+	}
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "rules"), 0o755)
+	for _, f := range []string{"direct-apps.json", "vpn-apps.json", "direct-domains.json", "vpn-domains.json"} {
+		os.WriteFile(filepath.Join(dir, "rules", f), []byte(`{"version":3,"rules":[]}`), 0o644)
+	}
+	for _, f := range []string{"geosite-ru.srs", "geoip-ru.srs"} {
+		b, err := os.ReadFile(filepath.Join("../../rules", f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(dir, "rules", f), b, 0o644)
+	}
+	os.WriteFile(filepath.Join(dir, "config.json"), data, 0o600)
+	if out, err := exec.Command(box, "check", "-c", filepath.Join(dir, "config.json"), "-D", dir).CombinedOutput(); err != nil {
+		t.Fatalf("sing-box check failed: %v\n%s", err, out)
+	}
+}
+
+func TestAmneziaWG3(t *testing.T) {
+	c, err := Parse(sample31(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Generation() != 3 || len(c.Warnings) != 0 {
+		t.Errorf("generation %d, warnings %v", c.Generation(), c.Warnings)
+	}
+	want := map[string]any{
+		"header_protection_key":    "ZGVtby1oZWFkZXItcHJvdGVjdGlvbi1rZXktMDAwMDA=",
+		"content_padding_addition": "10-100",
+		"rekey_after_time":         "100-120",
+		"rekey_timeout":            "3-7",
+		"reject_after_time":        "150-180",
+		"keepalive_timeout":        "5-15",
+		"max_handshake_attempts":   "15-20",
+		"random_trailers":          true,
+		"disable_cookies":          true,
+	}
+	if len(c.Guard) != len(want) {
+		t.Errorf("guard: %v", c.Guard)
+	}
+	for k, v := range want {
+		if c.Guard[k] != v {
+			t.Errorf("%s = %v, want %v", k, c.Guard[k], v)
+		}
+	}
+	if c.KeepaliveSpan != "25-35" {
+		t.Errorf("keepalive span: %q", c.KeepaliveSpan)
+	}
+
+	data, err := c.Build(Options{ServerIP: "203.0.113.30"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	json.Unmarshal(data, &cfg)
+	ep := cfg["endpoints"].([]any)[0].(map[string]any)
+	for k, v := range want {
+		if ep[k] != v {
+			t.Errorf("endpoint %s = %v, want %v", k, ep[k], v)
+		}
+	}
+	if ka := ep["peers"].([]any)[0].(map[string]any)["persistent_keepalive_interval"]; ka != "25-35" {
+		t.Errorf("keepalive in the endpoint: %v", ka)
+	}
+
+	// another mode, a drill address: the 3.x parameters must survive every rebuild
+	rebuilt, err := Rebuild(data, Options{ServerIP: "192.0.2.1", NoSplit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, piece := range []string{`"header_protection_key": "ZGVtby1oZWFkZXItcHJvdGVjdGlvbi1rZXktMDAwMDA="`, `"random_trailers": true`, `"rekey_timeout": "3-7"`, `"persistent_keepalive_interval": "25-35"`, `"address": "192.0.2.1"`} {
+		if !strings.Contains(string(rebuilt), piece) {
+			t.Errorf("rebuilt config lost %s", piece)
+		}
+	}
+	checkWithSingBox(t, rebuilt)
+	checkWithSingBox(t, data)
+}
+
+func TestAmneziaWG3Variants(t *testing.T) {
+	s := sample31(t)
+	// single numbers, switched-off mechanisms and other spellings of the switches
+	loose := s
+	for old, repl := range map[string]string{
+		"ContentPaddingAddition = 10-100": "contentpaddingaddition = 64",
+		"RekeyAfterTime = 100-120":        "RekeyAfterTime = 0",
+		"RekeyTimeout = 3-7":              "RekeyTimeout = 0-0",
+		"RejectAfterTime = 150-180":       "RejectAfterTime = off",
+		"RandomTrailers = on":             "RandomTrailers = TRUE",
+		"DisableCookies = on":             "DisableCookies = off\nAdvancedSecurity = on",
+		"PersistentKeepalive = 25-35":     "PersistentKeepalive = 30",
+	} {
+		loose = strings.Replace(loose, old, repl, 1)
+	}
+	c, err := Parse(loose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Guard["content_padding_addition"] != 64 || c.Guard["random_trailers"] != true {
+		t.Errorf("guard: %v", c.Guard)
+	}
+	for _, off := range []string{"rekey_after_time", "rekey_timeout", "reject_after_time", "disable_cookies"} {
+		if _, set := c.Guard[off]; set {
+			t.Errorf("%s is switched off in the config and must not reach the engine", off)
+		}
+	}
+	if c.Keepalive != 30 || c.KeepaliveSpan != "" || c.Generation() != 3 || len(c.Warnings) != 0 {
+		t.Errorf("keepalive %d %q, generation %d, warnings %v", c.Keepalive, c.KeepaliveSpan, c.Generation(), c.Warnings)
+	}
+	data, err := c.Build(Options{ServerIP: "203.0.113.30"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bad := map[string]string{
+		"header key":      strings.Replace(s, "HeaderProtectionKey = ZGVt", "HeaderProtectionKey = !!!!", 1),
+		"short padding":   strings.Replace(s, "S4 = 12", "S4 = 8", 1),
+		"missing padding": strings.Replace(s, "S3 = 40\n", "", 1),
+		"reversed range":  strings.Replace(s, "RekeyTimeout = 3-7", "RekeyTimeout = 7-3", 1),
+		"huge value":      strings.Replace(s, "KeepaliveTimeout = 5-15", "KeepaliveTimeout = 5-70000", 1),
+		"words":           strings.Replace(s, "MaxHandshakeAttempts = 15-20", "MaxHandshakeAttempts = many", 1),
+		"switch":          strings.Replace(s, "RandomTrailers = on", "RandomTrailers = maybe", 1),
+		"keepalive":       strings.Replace(s, "PersistentKeepalive = 25-35", "PersistentKeepalive = 35-25", 1),
+	}
+	for name, text := range bad {
+		if _, err := Parse(text); err == nil {
+			t.Errorf("%s: config must be refused", name)
+		}
+	}
+
+	// generations of the older configs are told apart too
+	if old, _ := Parse(sample(t)); old.Generation() != 2 {
+		t.Errorf("sample.conf: generation %d, want 2", old.Generation())
+	}
+	first := "[Interface]\nPrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nAddress = 10.0.0.2\nJc = 4\nJmin = 10\nJmax = 50\nS1 = 20\nS2 = 30\nH1 = 11\nH2 = 12\nH3 = 13\nH4 = 14\n[Peer]\nPublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA=\nEndpoint = 203.0.113.5:443\n"
+	if c, err := Parse(first); err != nil || c.Generation() != 1 {
+		t.Errorf("first generation: %v %v", c, err)
+	}
+	plain := "[Interface]\nPrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\nAddress = 10.0.0.2\n[Peer]\nPublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA=\nEndpoint = 203.0.113.5:443\n"
+	if c, err := Parse(plain); err != nil || c.Generation() != 0 {
+		t.Errorf("plain WireGuard: %v %v", c, err)
+	}
+	checkWithSingBox(t, data)
+}

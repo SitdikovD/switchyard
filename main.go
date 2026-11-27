@@ -5,7 +5,7 @@ package main
 import "os"
 
 // version is set at build time.
-var version = "1.2.4"
+var version = "1.3.0"
 
 func main() {
 	os.Exit(run(os.Args[1:]))

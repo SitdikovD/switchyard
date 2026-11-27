@@ -23,22 +23,49 @@ const (
 
 // Conf is a parsed client config. Keys never leave this package except inside the generated config.
 type Conf struct {
-	PrivateKey   string
-	Addresses    []string
-	MTU          int
-	PublicKey    string
-	PresharedKey string
-	Host         string // endpoint host as written: IP or name
-	Port         int
-	Keepalive    int
-	Numbers      map[string]uint32 // jc jmin jmax s1..s4
-	Headers      map[string]any    // h1..h4: uint32 or "a-b"
-	Packets      map[string]string // i1..i5
-	Warnings     []string
+	PrivateKey    string
+	Addresses     []string
+	MTU           int
+	PublicKey     string
+	PresharedKey  string
+	Host          string // endpoint host as written: IP or name
+	Port          int
+	Keepalive     int
+	KeepaliveSpan string            // "a-b" when the config gives a range (AmneziaWG 3); it wins over Keepalive
+	Numbers       map[string]uint32 // jc jmin jmax s1..s4
+	Headers       map[string]any    // h1..h4: uint32 or "a-b"
+	Packets       map[string]string // i1..i5
+	Guard         map[string]any    // AmneziaWG 3, under sing-box-lx names: header key, padding and timings (int or "a-b"), switches (true)
+	Warnings      []string
 }
 
 // AWGParams reports how many AmneziaWG obfuscation parameters the config carries (0 = plain WireGuard).
-func (c *Conf) AWGParams() int { return len(c.Numbers) + len(c.Headers) + len(c.Packets) }
+func (c *Conf) AWGParams() int {
+	return len(c.Numbers) + len(c.Headers) + len(c.Packets) + len(c.Guard)
+}
+
+// Generation tells which AmneziaWG the config is written for: 0 is plain WireGuard,
+// 2 has the wider padding or ranged headers, 3 has header protection, ranged timings or the other 3.x switches.
+func (c *Conf) Generation() int {
+	if len(c.Guard) > 0 || c.KeepaliveSpan != "" {
+		return 3
+	}
+	if _, ok := c.Numbers["s3"]; ok {
+		return 2
+	}
+	if _, ok := c.Numbers["s4"]; ok {
+		return 2
+	}
+	for _, v := range c.Headers {
+		if _, ranged := v.(string); ranged {
+			return 2
+		}
+	}
+	if c.AWGParams() > 0 {
+		return 1
+	}
+	return 0
+}
 
 func (c *Conf) HasIPv6() bool {
 	for _, a := range c.Addresses {
@@ -60,6 +87,52 @@ var knownInterface = map[string]bool{
 	"jc": true, "jmin": true, "jmax": true, "s1": true, "s2": true, "s3": true, "s4": true,
 	"h1": true, "h2": true, "h3": true, "h4": true, "i1": true, "i2": true, "i3": true, "i4": true, "i5": true,
 	"table": true, "preup": true, "postup": true, "predown": true, "postdown": true, "saveconfig": true, "fwmark": true,
+	"headerprotectionkey": true, "contentpaddingaddition": true, "randomtrailers": true, "disablecookies": true,
+	"rekeyaftertime": true, "rekeytimeout": true, "rejectaftertime": true, "keepalivetimeout": true, "maxhandshakeattempts": true,
+	"advancedsecurity": true, // a server-side knob, the client has no use for it
+}
+
+// AmneziaWG 3 parameters that take a number or a range: the name in a .conf and the name sing-box-lx knows.
+var spanKeys = [][2]string{
+	{"ContentPaddingAddition", "content_padding_addition"},
+	{"RekeyAfterTime", "rekey_after_time"},
+	{"RekeyTimeout", "rekey_timeout"},
+	{"RejectAfterTime", "reject_after_time"},
+	{"KeepaliveTimeout", "keepalive_timeout"},
+	{"MaxHandshakeAttempts", "max_handshake_attempts"},
+}
+
+// AmneziaWG 3 switches.
+var switchKeys = [][2]string{{"RandomTrailers", "random_trailers"}, {"DisableCookies", "disable_cookies"}}
+
+// span reads "N" or "N-M" within 0..65535. on=false means the mechanism is off: 0, 0-0 or off.
+func span(name, v string) (val any, on bool, err error) {
+	if strings.EqualFold(v, "off") {
+		return nil, false, nil
+	}
+	if n, e := strconv.ParseUint(v, 10, 16); e == nil {
+		return int(n), n > 0, nil
+	}
+	m := rangeRe.FindStringSubmatch(v)
+	if m == nil {
+		return nil, false, fmt.Errorf("параметр %s должен быть числом или диапазоном вида 10-100 (не больше 65535), а в конфиге: %s", name, v)
+	}
+	a, errA := strconv.ParseUint(m[1], 10, 16)
+	b, errB := strconv.ParseUint(m[2], 10, 16)
+	if errA != nil || errB != nil || a > b {
+		return nil, false, fmt.Errorf("неверный диапазон в параметре %s: %s", name, v)
+	}
+	return m[1] + "-" + m[2], b > 0, nil
+}
+
+func onOff(name, v string) (bool, error) {
+	switch strings.ToLower(v) {
+	case "on", "true", "yes", "1":
+		return true, nil
+	case "off", "false", "no", "0":
+		return false, nil
+	}
+	return false, fmt.Errorf("параметр %s должен быть on или off, а в конфиге: %s", name, v)
 }
 
 // Parse reads the text of a .conf file. Errors are written for the person looking at the app window.
@@ -103,7 +176,7 @@ func Parse(text string) (*Conf, error) {
 	if len(in) == 0 || len(peer) == 0 {
 		return nil, errors.New("в файле нет секций [Interface] и [Peer]. Нужен конфиг WireGuard или AmneziaWG в формате .conf")
 	}
-	c := &Conf{Numbers: map[string]uint32{}, Headers: map[string]any{}, Packets: map[string]string{}, Keepalive: 25, MTU: 1280}
+	c := &Conf{Numbers: map[string]uint32{}, Headers: map[string]any{}, Packets: map[string]string{}, Guard: map[string]any{}, Keepalive: 25, MTU: 1280}
 	if extraPeers {
 		c.Warnings = append(c.Warnings, "В конфиге несколько секций [Peer], используется первая.")
 	}
@@ -172,12 +245,17 @@ func Parse(text string) (*Conf, error) {
 		c.MTU = n
 	}
 	if v := peer["persistentkeepalive"]; v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 || n > 65535 {
+		val, on, err := span("PersistentKeepalive", v) // AmneziaWG 3 allows a range here
+		if err != nil {
 			return nil, fmt.Errorf("неверный PersistentKeepalive: %s", v)
 		}
-		if n > 0 {
-			c.Keepalive = n
+		if on {
+			switch x := val.(type) {
+			case int:
+				c.Keepalive = x
+			case string:
+				c.KeepaliveSpan = x
+			}
 		}
 	}
 
@@ -215,6 +293,50 @@ func Parse(text string) (*Conf, error) {
 	for _, k := range []string{"i1", "i2", "i3", "i4", "i5"} {
 		if v := in[k]; v != "" {
 			c.Packets[k] = v
+		}
+	}
+
+	// AmneziaWG 3.x: header protection, extra padding, ranged timings
+	if v := in["headerprotectionkey"]; v != "" {
+		if !keyRe.MatchString(v) {
+			return nil, errors.New("HeaderProtectionKey в [Interface] не похож на ключ: нужна строка, как у остальных ключей")
+		}
+		// the padding in front of every packet carries a number the header cipher needs
+		for _, k := range []string{"s1", "s2", "s3", "s4"} {
+			n, set := c.Numbers[k]
+			if !set {
+				return nil, fmt.Errorf("с HeaderProtectionKey нужны все параметры S1–S4, а %s в конфиге нет", strings.ToUpper(k))
+			}
+			if n < 12 {
+				return nil, fmt.Errorf("с HeaderProtectionKey каждый из параметров S1–S4 должен быть не меньше 12, а в конфиге %s = %d", strings.ToUpper(k), n)
+			}
+		}
+		c.Guard["header_protection_key"] = v
+	}
+	for _, k := range spanKeys {
+		v := in[strings.ToLower(k[0])]
+		if v == "" {
+			continue
+		}
+		val, on, err := span(k[0], v)
+		if err != nil {
+			return nil, err
+		}
+		if on {
+			c.Guard[k[1]] = val
+		}
+	}
+	for _, k := range switchKeys {
+		v := in[strings.ToLower(k[0])]
+		if v == "" {
+			continue
+		}
+		on, err := onOff(k[0], v)
+		if err != nil {
+			return nil, err
+		}
+		if on {
+			c.Guard[k[1]] = true
 		}
 	}
 
@@ -259,6 +381,9 @@ func (c *Conf) Build(o Options) ([]byte, error) {
 		"allowed_ips":                   []string{"0.0.0.0/0", "::/0"},
 		"persistent_keepalive_interval": c.Keepalive,
 	}
+	if c.KeepaliveSpan != "" {
+		peer["persistent_keepalive_interval"] = c.KeepaliveSpan
+	}
 	if c.PresharedKey != "" {
 		peer["pre_shared_key"] = c.PresharedKey
 	}
@@ -278,6 +403,9 @@ func (c *Conf) Build(o Options) ([]byte, error) {
 		endpoint[k] = v
 	}
 	for k, v := range c.Packets {
+		endpoint[k] = v
+	}
+	for k, v := range c.Guard {
 		endpoint[k] = v
 	}
 	return json.MarshalIndent(template(endpoint, c.HasIPv6(), o), "", "  ")

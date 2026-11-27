@@ -66,6 +66,7 @@ type State struct {
 	ConfName   string   `json:"confName"`
 	Addresses  []string `json:"addresses"`
 	AWG        bool     `json:"awg"`
+	AWGGen     int      `json:"awgGen"`
 	Mode       string   `json:"mode"`
 	Drill      bool     `json:"drill"` // the outage is staged by the self-test
 	KillSwitch bool     `json:"killSwitch"`
@@ -167,6 +168,7 @@ func (c *Controller) State() State {
 	st.ConfName = c.settings.ConfName
 	st.Addresses = append([]string{}, c.settings.Addresses...)
 	st.AWG = c.settings.AWGParams > 0
+	st.AWGGen = c.settings.AWGGen
 	st.Server = ""
 	if st.HasConfig && c.settings.ServerIP != "" {
 		st.Server = net.JoinHostPort(c.settings.ServerIP, fmt.Sprint(c.settings.ServerPort))
@@ -1012,6 +1014,7 @@ func (c *Controller) ImportConfig(name, text string) (*ConfigSummary, error) {
 	next.ServerPort = conf.Port
 	next.Addresses = conf.Addresses
 	next.AWGParams = conf.AWGParams()
+	next.AWGGen = conf.Generation()
 	next.ConfName = cleanName(name)
 	next.ImportedAt = c.now()
 	next.Template = awg.TemplateVersion
@@ -1101,6 +1104,7 @@ func (c *Controller) RemoveConfig() error {
 		return err
 	}
 	set.ServerHost, set.ServerIP, set.ServerPort, set.Addresses, set.AWGParams, set.ConfName = "", "", 0, nil, 0, ""
+	set.AWGGen = 0
 	c.mu.Lock()
 	c.settings = set
 	c.mu.Unlock()

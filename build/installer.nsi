@@ -5,7 +5,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !ifndef VERSION
-  !define VERSION "1.2.4"
+  !define VERSION "1.3.0"
 !endif
 !define APP "Switchyard"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Switchyard"

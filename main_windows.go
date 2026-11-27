@@ -393,6 +393,11 @@ type trayState struct {
 
 var trayClient = &http.Client{Transport: &http.Transport{Proxy: nil}}
 
+// refusal is the service answering "no" with a reason, as opposed to not answering at all.
+type refusal string
+
+func (r refusal) Error() string { return string(r) }
+
 func apiCall(method, path string, timeout time.Duration, into any) error {
 	info, err := uiInfo()
 	if err != nil {
@@ -416,7 +421,7 @@ func apiCall(method, path string, timeout time.Duration, into any) error {
 		if e.Error == "" {
 			e.Error = resp.Status
 		}
-		return errors.New(e.Error)
+		return refusal(e.Error)
 	}
 	if into != nil {
 		return json.NewDecoder(resp.Body).Decode(into)
@@ -443,8 +448,7 @@ func trayReady(open bool) {
 	mOpen := systray.AddMenuItem("Открыть Switchyard", "")
 	mToggle := systray.AddMenuItem("Подключить", "")
 	systray.AddSeparator()
-	mBrowser := systray.AddMenuItem("Открыть в окне браузера", "Запасной способ, если обычное окно не открывается")
-	mQuit := systray.AddMenuItem("Убрать значок", "Защита продолжит работать")
+	mQuit := systray.AddMenuItem("Выход", "Отключить VPN и закрыть программу")
 	systray.SetOnTapped(openWindow)
 
 	var mu sync.Mutex
@@ -521,8 +525,6 @@ func trayReady(open bool) {
 			select {
 			case <-mOpen.ClickedCh:
 				openWindow()
-			case <-mBrowser.ClickedCh:
-				go openInBrowser()
 			case <-mToggle.ClickedCh:
 				mu.Lock()
 				st := last
@@ -549,8 +551,35 @@ func trayReady(open bool) {
 					}
 				}()
 			case <-mQuit.ClickedCh:
-				systray.Quit()
-				return
+				// Quit is "switch off and close": the VPN goes off the same way as with "Отключить",
+				// then the window and the icon go away. The service stays loaded and idle, so the next
+				// start needs no administrator rights.
+				mu.Lock()
+				acting = true
+				mu.Unlock()
+				mOpen.Disable()
+				mToggle.Disable()
+				mQuit.Disable()
+				systray.SetTooltip("Switchyard: закрываюсь")
+				go func() {
+					err := apiCall(http.MethodPost, "/api/disconnect", 2*time.Minute, nil)
+					var no refusal
+					if errors.As(err, &no) {
+						// the VPN could not be switched off: stay, so that it is not left running out of sight
+						mu.Lock()
+						acting = false
+						last = trayState{Phase: "?"}
+						mu.Unlock()
+						mOpen.Enable()
+						mQuit.Enable()
+						poll()
+						openWindow() // the window shows what went wrong
+						return
+					}
+					// no answer at all means the service is not running: there is nothing left to switch off
+					closePanel()
+					systray.Quit()
+				}()
 			}
 		}
 	}()

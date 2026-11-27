@@ -70,6 +70,7 @@ var (
 	pDefWindowProcW           = user32.NewProc("DefWindowProcW")
 	pDestroyWindow            = user32.NewProc("DestroyWindow")
 	pPostQuitMessage          = user32.NewProc("PostQuitMessage")
+	pPostMessageW             = user32.NewProc("PostMessageW")
 	pGetMessageW              = user32.NewProc("GetMessageW")
 	pTranslateMessage         = user32.NewProc("TranslateMessage")
 	pDispatchMessageW         = user32.NewProc("DispatchMessageW")
@@ -318,6 +319,14 @@ func focusPanel() bool {
 	}
 	pSetForegroundWindow.Call(hwnd)
 	return true
+}
+
+// closePanel asks the panel window, if one is open, to close. Used when the program is quit from the icon.
+func closePanel() {
+	class, _ := windows.UTF16PtrFromString(panelClass)
+	if hwnd, _, _ := pFindWindowW.Call(uintptr(unsafe.Pointer(class)), 0); hwnd != 0 {
+		pPostMessageW.Call(hwnd, wmClose, 0, 0)
+	}
 }
 
 // embed starts WebView2 inside the window. If the window is closed while WebView2 is still

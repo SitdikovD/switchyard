@@ -1,9 +1,9 @@
 #!/bin/bash
 # Собирает switchyard.exe и установщик. Нужны: Go, rsrc, makensis, python3 с Pillow, распакованный sing-box-lx для Windows.
-# Запуск: SINGBOX_DIR=/путь/к/sing-box-windows-amd64 VERSION=1.2.4 bash build/make.sh
+# Запуск: SINGBOX_DIR=/путь/к/sing-box-windows-amd64 VERSION=1.3.0 bash build/make.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION="${VERSION:-1.2.4}"
+VERSION="${VERSION:-1.3.0}"
 SINGBOX_DIR="${SINGBOX_DIR:?папка с sing-box.exe и libcronet.dll}"
 export PATH="$PATH:/usr/local/go/bin"
 # rsrc кладёт в программу значок и манифест: go install github.com/akavel/rsrc@latest
@@ -15,7 +15,7 @@ cp build/icons/favicon.png internal/ui/assets/favicon.png
 
 STAGE=build/stage
 rm -rf "$STAGE" && mkdir -p "$STAGE/ps" "$STAGE/rules" "$STAGE/tools" build/out
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-H windowsgui -s -w -X main.version=$VERSION" -o "$STAGE/switchyard.exe" .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "-H windowsgui -s -w -X main.version=$VERSION" -o "$STAGE/switchyard.exe" .
 cp "$SINGBOX_DIR/sing-box.exe" "$SINGBOX_DIR/libcronet.dll" "$STAGE/"
 cp "$SINGBOX_DIR/LICENSE" "$STAGE/LICENSE-sing-box.txt"
 cp rules/geosite-ru.srs rules/geoip-ru.srs "$STAGE/rules/"

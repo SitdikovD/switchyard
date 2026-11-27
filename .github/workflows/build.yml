@@ -54,6 +54,7 @@ jobs:
           pwsh -NoProfile -File tests/firewall/test-fw.ps1
           go build -o switchyard-dev .
           bash tests/selftest/run.sh
+          bash tests/tunnel/run.sh
 
       - name: Версия
         run: |
