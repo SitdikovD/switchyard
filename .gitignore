@@ -1,0 +1,24 @@
+# сборка
+/build/icons/tray-*.png
+/build/icons/favicon.png
+/build/out/
+/build/stage/
+*.syso
+/switchyard-dev
+/switchyard
+*.exe
+
+# проверки
+/tests/ui/node_modules/
+/tests/ui/shots/
+/tests/ui/package-lock.json
+
+# редакторы и системы
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# свои конфиги с ключами сюда попадать не должны; в testdata лежит выдуманный пример
+*.conf
+!/testdata/*.conf

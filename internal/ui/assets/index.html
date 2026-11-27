@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Switchyard</title>
+<link rel="icon" href="favicon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app" class="desk s-off" hidden>
+
+  <!-- узкая полоса состояния: видна во всех разделах, кроме пульта. Включают и выключают только на пульте -->
+  <header id="strip" class="strip" hidden>
+    <i class="lamp" id="stripLamp"></i>
+    <div class="strip-text"><b id="stripState"></b><span id="stripSub"></span></div>
+  </header>
+
+  <!-- ====================== ПУЛЬТ ====================== -->
+  <main id="v-main" class="view">
+    <section class="board" aria-label="Схема маршрутов">
+      <i class="screw tl"></i><i class="screw tr"></i><i class="screw bl"></i><i class="screw br"></i>
+      <svg id="map" class="map" viewBox="0 0 372 178" role="img" aria-labelledby="mapTitle">
+        <title id="mapTitle">Схема: куда идёт трафик</title>
+        <!-- желоба -->
+        <g class="groove">
+          <path d="M34 60 H78"/><path d="M106 60 H150"/>
+          <path d="M150 60 H168"/><path d="M198 60 H338"/>
+          <path d="M150 60 V112 Q150 128 166 128 H338"/>
+        </g>
+        <!-- светящиеся участки -->
+        <path class="seg t1" d="M34 60 H78"/>
+        <path class="seg t2" d="M106 60 H150"/>
+        <path class="seg v1" d="M150 60 H168"/>
+        <path class="seg v2" d="M198 60 H338"/>
+        <path class="seg d1" d="M150 60 V112 Q150 128 166 128 H338"/>
+        <!-- бегущий огонёк: трафик -->
+        <path class="flow fv" d="M34 60 H338"/>
+        <path class="flow fd" d="M34 60 H150 V112 Q150 128 166 128 H338"/>
+        <!-- рубильник kill switch -->
+        <g class="breaker ks">
+          <circle cx="78" cy="60" r="4.5"/><circle cx="106" cy="60" r="4.5"/>
+          <path class="blade" d="M78 60 H106"/>
+        </g>
+        <!-- рубильник VPN -->
+        <g class="breaker vp">
+          <circle cx="168" cy="60" r="4.5"/><circle cx="198" cy="60" r="4.5"/>
+          <path class="blade" d="M168 60 H198"/>
+        </g>
+        <circle class="joint" cx="150" cy="60" r="5"/>
+        <!-- узлы -->
+        <g class="node n-pc"><circle cx="34" cy="60" r="10"/><circle class="core" cx="34" cy="60" r="4.5"/></g>
+        <g class="node n-vpn"><circle cx="338" cy="60" r="10"/><circle class="core" cx="338" cy="60" r="4.5"/></g>
+        <g class="node n-dir"><circle cx="338" cy="128" r="10"/><circle class="core" cx="338" cy="128" r="4.5"/></g>
+        <!-- гравировка и показания -->
+        <text class="eng" x="34" y="90" text-anchor="middle">ПК</text>
+        <text id="ksLabel" class="eng ks-lbl go" x="92" y="34" text-anchor="middle" tabindex="0" role="link">KILL SWITCH</text>
+        <text id="vpnLabel" class="cap c-vpn go" x="350" y="82" text-anchor="end" tabindex="0" role="link"></text>
+        <text id="vpnIp" class="ip i-vpn" x="350" y="36" text-anchor="end"></text>
+        <text id="dirLabel" class="cap c-dir go" x="170" y="150" tabindex="0" role="link"></text>
+        <text id="dirIp" class="ip i-dir" x="350" y="106" text-anchor="end"></text>
+      </svg>
+    </section>
+
+    <section class="control">
+      <span class="mark m-off" aria-hidden="true">ВЫКЛ</span>
+      <span class="mark m-on" aria-hidden="true">ВКЛ</span>
+      <button id="power" class="dial" type="button" aria-pressed="false">
+        <svg class="ring" viewBox="0 0 220 220" aria-hidden="true">
+          <g class="ring-bg"><path d="M110 14 A96 96 0 0 1 206 110"/><path d="M206 110 A96 96 0 0 1 110 206"/><path d="M110 206 A96 96 0 0 1 14 110"/><path d="M14 110 A96 96 0 0 1 110 14"/></g>
+          <g class="ring-lit"><path class="r1" d="M110 14 A96 96 0 0 1 206 110"/><path class="r2" d="M206 110 A96 96 0 0 1 110 206"/><path class="r3" d="M110 206 A96 96 0 0 1 14 110"/><path class="r4" d="M14 110 A96 96 0 0 1 110 14"/></g>
+        </svg>
+        <span class="bezel"></span>
+        <span class="knob"><span class="grip"><i class="pointer"></i></span></span>
+      </button>
+    </section>
+
+    <section class="readout" aria-live="polite">
+      <h1 id="stateText"></h1>
+      <p id="subText" class="sub"></p>
+      <p id="busy" class="busy"></p>
+      <div id="error" class="alert" role="alert" hidden></div>
+      <details id="openRules" class="note" hidden>
+        <summary></summary>
+        <p>Программы из этих правил брандмауэра смогут выходить в сеть мимо VPN, пока sing-box остановлен. Пока VPN работает, утечки нет.</p>
+        <ul></ul>
+      </details>
+    </section>
+  </main>
+
+  <!-- ====================== МАРШРУТЫ ====================== -->
+  <main id="v-routes" class="view scroll" hidden>
+    <section class="plate sw-row">
+      <div class="sw-text">
+        <h2 id="splitTitle">Раздельное туннелирование</h2>
+        <p id="splitText"></p>
+      </div>
+      <button id="splitToggle" class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="splitTitle"><i></i></button>
+    </section>
+
+    <div id="routesBody">
+      <form id="adder" class="adder" autocomplete="off">
+        <label for="addInput">Сайт или программа</label>
+        <input id="addInput" type="text" placeholder="youtube.com или cs2.exe" spellcheck="false">
+        <p id="addHint" class="hint"></p>
+        <div class="adder-btns">
+          <button type="button" class="to to-vpn" data-track="vpn"><i></i>Через VPN</button>
+          <button type="button" class="to to-dir" data-track="direct"><i></i>Напрямую</button>
+        </div>
+        <button id="pickRunning" type="button" class="linkbtn">Выбрать из запущенных программ</button>
+        <ul id="procs" class="procs" hidden></ul>
+      </form>
+
+      <section class="track t-vpn" data-track="vpn">
+        <h2><i class="dot"></i>Через VPN<span id="cntVpn" class="cnt"></span></h2>
+        <ul id="rulesVpn" class="stops"></ul>
+      </section>
+      <section class="track t-dir" data-track="direct">
+        <h2><i class="dot"></i>Напрямую<span id="cntDir" class="cnt"></span></h2>
+        <ul id="rulesDir" class="stops"></ul>
+      </section>
+      <p id="orderNote" class="foot"></p>
+
+      <h2 class="sec">Перенос правил</h2>
+      <div class="row">
+        <button id="exportBtn" type="button" class="btn ghost">Сохранить в файл</button>
+        <button id="importBtn" type="button" class="btn ghost">Загрузить из файла</button>
+      </div>
+      <input id="importFile" type="file" accept=".json,application/json,text/plain" hidden>
+      <div id="exportBox" class="iobox" hidden>
+        <p id="exportMsg" class="hint"></p>
+        <textarea id="exportText" rows="6" readonly spellcheck="false" aria-label="Правила текстом"></textarea>
+        <div class="row"><button id="exportCopy" type="button" class="btn ghost">Скопировать</button></div>
+      </div>
+      <div id="importAsk" class="iobox ask" hidden>
+        <p id="importMsg"></p>
+        <div class="row">
+          <button id="importYes" type="button" class="btn">Заменить правила</button>
+          <button id="importNo" type="button" class="btn ghost">Отмена</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ====================== KILL SWITCH ====================== -->
+  <main id="v-guard" class="view scroll" hidden>
+    <section class="plate sw-row">
+      <div class="sw-text">
+        <h2 id="ksTitle">Kill switch</h2>
+        <p id="ksText"></p>
+      </div>
+      <button id="ksToggle" class="sw" type="button" role="switch" aria-checked="true" aria-labelledby="ksTitle"><i></i></button>
+    </section>
+    <p id="ksBusy" class="busy"></p>
+
+    <h2 class="sec">Если VPN перестал отвечать</h2>
+    <div id="ksModes" class="modes" role="radiogroup" aria-label="Режим kill switch">
+      <label class="mode"><input type="radio" name="mode" value="strict"><i class="lamp"></i>
+        <span><b>Блокировать весь интернет</b><small>Ничего не выходит наружу, пока VPN не вернётся. Потом всё включается само.</small></span></label>
+      <label class="mode"><input type="radio" name="mode" value="soft"><i class="lamp"></i>
+        <span><b>Оставить прямой трафик</b><small>Всё с пути «Напрямую» работает, остальное ждёт VPN.</small></span></label>
+    </div>
+    <div id="ksOffNote" class="mode off-note" hidden><i class="lamp"></i>
+      <span><b>Пустить всё напрямую</b><small>Так сейчас и будет: kill switch выключен. Интернет не пропадёт, но пойдёт без VPN, пока сервер не вернётся.</small></span></div>
+
+    <h2 class="sec">Что он делает</h2>
+    <p class="foot plain">Пока VPN включён, брандмауэр Windows выпускает наружу только туннель: программа, которая попробует выйти мимо него, никуда не попадёт. Домашняя сеть остаётся доступной.</p>
+    <p class="foot plain">ВЫКЛ на пульте возвращает обычный интернет: kill switch защищает от обрыва, а не от твоего решения выключить VPN.</p>
+  </main>
+
+  <!-- ====================== СЕРВЕР ====================== -->
+  <main id="v-server" class="view scroll" hidden>
+    <section id="serverInfo" class="plate server"></section>
+    <section id="drop" class="plate drop">
+      <p class="drop-title">Перетащи сюда файл .conf</p>
+      <p class="drop-sub">Конфиг AmneziaWG или WireGuard. Можно бросить его в любое место окна.</p>
+      <div class="row">
+        <button id="pick" type="button" class="btn">Выбрать файл</button>
+        <button id="pasteToggle" type="button" class="btn ghost">Вставить текстом</button>
+      </div>
+      <input id="file" type="file" accept=".conf,.txt,text/plain" hidden>
+      <div id="pasteBox" class="paste" hidden>
+        <textarea id="pasteText" rows="7" spellcheck="false" aria-label="Текст конфига" placeholder="[Interface]&#10;PrivateKey = …&#10;&#10;[Peer]&#10;…"></textarea>
+        <div class="row">
+          <button id="pasteLoad" type="button" class="btn">Загрузить конфиг</button>
+          <button id="pasteCancel" type="button" class="btn ghost">Отмена</button>
+        </div>
+      </div>
+    </section>
+    <div id="configMsg" class="msg" hidden></div>
+
+    <p id="versions" class="foot"></p>
+  </main>
+
+  <!-- ====================== ЖУРНАЛ ====================== -->
+  <main id="v-log" class="view" hidden>
+    <div class="seg-ctl" role="radiogroup" aria-label="Какой журнал">
+      <label><input type="radio" name="log" value="service" checked><span>Служба</span></label>
+      <label><input type="radio" name="log" value="firewall"><span>Брандмауэр</span></label>
+      <label><input type="radio" name="log" value="singbox"><span>sing-box</span></label>
+    </div>
+    <pre id="logText" class="log" tabindex="0"></pre>
+  </main>
+
+  <nav class="nav" role="tablist" aria-label="Разделы">
+    <button role="tab" data-view="main" aria-selected="true">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 12 L16.5 6.5"/><circle cx="12" cy="12" r="1.6"/></svg>Пульт</button>
+    <button role="tab" data-view="routes" aria-selected="false">
+      <svg viewBox="0 0 24 24"><path d="M4 7h7q3 0 3 3v0q0 3 3 3h3"/><path d="M4 7h16"/><circle cx="4" cy="7" r="1.6"/><circle cx="20" cy="7" r="1.6"/><circle cx="20" cy="13" r="1.6"/></svg>Маршруты</button>
+    <button role="tab" data-view="guard" aria-selected="false">
+      <svg viewBox="0 0 24 24"><path d="M3 15h4.5"/><path d="M16.5 15H21"/><path d="M8.6 14.2 15.4 8.6"/><circle cx="7.5" cy="15" r="1.6"/><circle cx="16.5" cy="15" r="1.6"/></svg>Kill switch</button>
+    <button role="tab" data-view="server" aria-selected="false">
+      <svg viewBox="0 0 24 24"><rect x="4" y="4.5" width="16" height="6" rx="1.5"/><rect x="4" y="13.5" width="16" height="6" rx="1.5"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/></svg>Сервер</button>
+    <button role="tab" data-view="log" aria-selected="false">
+      <svg viewBox="0 0 24 24"><path d="M6 4h9l3 3v13H6z"/><path d="M9 10h6M9 14h6M9 17h3"/></svg>Журнал</button>
+  </nav>
+
+  <!-- встроенные списки России: поверх раздела, закрывается крестиком или Esc -->
+  <section id="geo" class="sheet" role="dialog" aria-modal="true" aria-labelledby="geoTitle" hidden>
+    <header class="sheet-head">
+      <h2 id="geoTitle">Сайты и адреса России</h2>
+      <button id="geoClose" type="button" class="ico" aria-label="Закрыть" title="Закрыть"></button>
+    </header>
+    <div class="seg-ctl" role="radiogroup" aria-label="Какой список">
+      <label><input type="radio" name="geo" value="sites" checked><span>Сайты</span></label>
+      <label><input type="radio" name="geo" value="ips"><span>Адреса</span></label>
+    </div>
+    <input id="geoSearch" type="text" spellcheck="false" autocomplete="off" aria-label="Найти или проверить" placeholder="Найти или проверить: vk.com">
+    <p id="geoVerdict" class="verdict" hidden></p>
+    <p id="geoCount" class="hint"></p>
+    <ul id="geoList" class="geo-list"></ul>
+    <p id="geoFoot" class="foot"></p>
+  </section>
+
+  <div id="dropveil" class="dropveil" hidden><p>Отпусти файл: конфиг .conf или правила .json</p></div>
+  <div id="toast" class="toast" role="alert" hidden></div>
+</div>
+
+<div id="lost" class="lost" hidden>
+  <h1>Switchyard</h1>
+  <p id="lostText">Открой это окно через значок Switchyard возле часов.</p>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

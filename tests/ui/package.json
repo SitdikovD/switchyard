@@ -1,0 +1,7 @@
+{
+  "name": "switchyard-ui-check",
+  "private": true,
+  "description": "Проверка окна Switchyard в headless Chrome",
+  "scripts": { "test": "node run.js" },
+  "dependencies": { "puppeteer-core": "^25.19.0" }
+}

@@ -1,0 +1,80 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # sing-box-lx, который кладётся в установщик; контрольные суммы архивов со страницы релиза
+  SINGBOX_VERSION: "1.14.4-lx.37"
+  SINGBOX_WINDOWS_SHA256: eb3e49f1104ca124e6a56f67ce08a6a31856722132f30a5abcf6945c718ffce6
+  SINGBOX_LINUX_SHA256: 2133bf1ef94547a60a7507fc8097d3f357687a0cc269660101d584bfae1fdb7b
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Инструменты
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis python3-pil unzip
+          go install github.com/akavel/rsrc@latest
+
+      - name: sing-box-lx
+        run: |
+          base="https://github.com/Leadaxe/sing-box-lx/releases/download/v${SINGBOX_VERSION}"
+          curl -fsSL -o win.zip "$base/sing-box-${SINGBOX_VERSION}-windows-amd64.zip"
+          curl -fsSL -o linux.tar.gz "$base/sing-box-${SINGBOX_VERSION}-linux-amd64.tar.gz"
+          echo "${SINGBOX_WINDOWS_SHA256}  win.zip" | sha256sum -c -
+          echo "${SINGBOX_LINUX_SHA256}  linux.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/sb"
+          unzip -q win.zip -d "$RUNNER_TEMP/sb"
+          tar -xzf linux.tar.gz -C "$RUNNER_TEMP/sb"
+          rm win.zip linux.tar.gz
+          echo "SINGBOX_DIR=$RUNNER_TEMP/sb/sing-box-${SINGBOX_VERSION}-windows-amd64" >> "$GITHUB_ENV"
+          echo "SINGBOX=$RUNNER_TEMP/sb/sing-box-${SINGBOX_VERSION}-linux-amd64/sing-box" >> "$GITHUB_ENV"
+
+      - name: Проверки
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          FW_BRIDGE_DRIVER="$PWD/tests/firewall/bridge-driver.ps1" PWSH="$(command -v pwsh)" go test -race ./internal/...
+          pwsh -NoProfile -File tests/firewall/test-fw.ps1
+          go build -o switchyard-dev .
+          bash tests/selftest/run.sh
+
+      - name: Версия
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=$(sed -n 's/^var version = "\(.*\)"$/\1/p' main.go)" >> "$GITHUB_ENV"
+          fi
+
+      - name: Установщик
+        run: bash build/make.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Switchyard-Setup-${{ env.VERSION }}
+          path: build/out/Switchyard-Setup-*.exe
+          if-no-files-found: error
+
+      - name: Выпуск
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/out/Switchyard-Setup-*.exe
+          generate_release_notes: true
